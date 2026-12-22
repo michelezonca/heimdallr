@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "MCP server for persistent SSH sessions, with a live terminal view of what the agent does"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["mcp>=2.4,<3", "pyte>=0.8.2,<0.9"]
 # The GUI also needs PyGObject, GTK 4, libadwaita and VTE, from the distribution.
 
