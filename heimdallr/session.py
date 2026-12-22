@@ -63,6 +63,7 @@ class Session:
         if user is not None and not re.fullmatch(r"[A-Za-z0-9_][\w.@\\$-]*", user):
             raise SessionError(f"invalid user: {user!r}")
         self.id = sid
+        self.name = ""  # given by the user; the id never changes
         self.host = host
         self.user = user
         self.port = port
@@ -200,6 +201,7 @@ class Session:
     def info(self) -> dict:
         return {
             "id": self.id,
+            "name": self.name,
             "host": self.host,
             "user": self.user,
             "port": self.port,

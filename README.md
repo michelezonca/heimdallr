@@ -50,6 +50,8 @@ agent runs on another PC: command `ssh`, arguments `this-pc /path/to/.venv/bin/h
 - The pause button blocks the agent's actions on that session. A command that has
   already started goes on: stop it with Ctrl+C.
 - On the right is the list of the agent's commands, with time and outcome.
+- To rename a session, use the pencil button or double-click it in the list. The agent
+  sees the name and can use it in place of the session id, which stays the same.
 - Copy and paste: Ctrl+Shift+C and Ctrl+Shift+V.
 
 ### Approvals

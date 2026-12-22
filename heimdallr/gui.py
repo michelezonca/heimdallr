@@ -154,12 +154,12 @@ class SessionRow(Gtk.ListBoxRow):
         self.sid = info["id"]
         self.waiting = False
         self.dot = Gtk.Image(icon_name="media-record-symbolic", pixel_size=10)
-        title = Gtk.Label(label=info["id"], xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.subtitle = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         self.subtitle.add_css_class("caption")
         self.subtitle.add_css_class("dim-label")
         labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        labels.append(title)
+        labels.append(self.title)
         labels.append(self.subtitle)
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=6, margin_end=6)
         box.append(self.dot)
@@ -170,6 +170,7 @@ class SessionRow(Gtk.ListBoxRow):
     def update(self, info: dict) -> None:
         label, style = STATES[info["state"]]
         self.info = info
+        self.title.set_label(info["name"] or info["id"])
         if info["paused"]:
             label, style = "Agent paused", "warning"
         if self.waiting:
@@ -299,6 +300,8 @@ class Window(Adw.ApplicationWindow):
         add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="New session")
         add.connect("clicked", lambda _: self._ask_host())
         self.list = Gtk.ListBox(css_classes=["navigation-sidebar"])
+        self.list.set_activate_on_single_click(False)
+        self.list.connect("row-activated", lambda _list, _row: self._ask_name())
         self.list.connect("row-selected", lambda _list, _row: self._show_selected())
         sidebar = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=self.list, vexpand=True))
         sidebar_bar = Adw.HeaderBar()
@@ -310,6 +313,8 @@ class Window(Adw.ApplicationWindow):
         self.pause.connect("toggled", self._pause_toggled)
         self.reopen = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Reconnect")
         self.reopen.connect("clicked", lambda _: self._send("reconnect", wait=0, by_user=True))
+        self.rename = Gtk.Button(icon_name="document-edit-symbolic", tooltip_text="Rename session")
+        self.rename.connect("clicked", lambda _: self._ask_name())
         self.end = Gtk.Button()
         self.end.connect("clicked", lambda _: self._close_clicked())
         self.show_log = Gtk.ToggleButton(
@@ -318,6 +323,7 @@ class Window(Adw.ApplicationWindow):
         self.heading = Adw.WindowTitle(title="Heimdallr")
         bar = Adw.HeaderBar(title_widget=self.heading)
         bar.pack_start(self.pause)
+        bar.pack_start(self.rename)
         bar.pack_end(self.show_log)
         bar.pack_end(self.end)
         bar.pack_end(self.reopen)
@@ -481,7 +487,7 @@ class Window(Adw.ApplicationWindow):
 
     def _show_controls(self) -> None:
         sid = self._selected()
-        for button in (self.pause, self.reopen, self.end):
+        for button in (self.pause, self.rename, self.reopen, self.end):
             button.set_visible(sid is not None)
         if sid is None:
             self.heading.set_title("Heimdallr")
@@ -489,8 +495,10 @@ class Window(Adw.ApplicationWindow):
             return
         info = self.rows[sid].info
         closed = info["state"] == "closed"
-        self.heading.set_title(f"{info['user']}@{info['host']}" if info["user"] else info["host"])
-        self.heading.set_subtitle(STATES[info["state"]][0])
+        target = f"{info['user']}@{info['host']}" if info["user"] else info["host"]
+        state = STATES[info["state"]][0]
+        self.heading.set_title(info["name"] or target)
+        self.heading.set_subtitle(f"{target} · {state}" if info["name"] else state)
         self.reopen.set_visible(closed)
         self.pause.set_active(info["paused"])
         self.pause.set_tooltip_text("Resume the agent" if info["paused"] else "Pause the agent")
@@ -518,6 +526,26 @@ class Window(Adw.ApplicationWindow):
             "response::yes", lambda *_: self.link.send("close", session=sid, by_user=True)
         )
         alert.present(self)
+
+    def _ask_name(self) -> None:
+        sid = self._selected()
+        if sid is None:
+            return
+        name = self.rows[sid].info["name"]
+        entry = Gtk.Entry(text=name, placeholder_text=sid, max_length=60, activates_default=True)
+        alert = Adw.AlertDialog(
+            heading="Rename session", body="Leave it empty to go back to the original name.",
+            extra_child=entry, default_response="rename", close_response="cancel",
+        )  # fmt: skip
+        alert.add_response("cancel", "Cancel")
+        alert.add_response("rename", "Rename")
+        alert.set_response_appearance("rename", Adw.ResponseAppearance.SUGGESTED)
+        alert.connect(
+            "response::rename",
+            lambda *_: self.link.send("rename", session=sid, name=entry.get_text()),
+        )
+        alert.present(self)
+        entry.grab_focus()
 
     def _ask_host(self) -> None:
         entry = Gtk.Entry(placeholder_text="user@host:port", activates_default=True)
@@ -564,7 +592,8 @@ class Window(Adw.ApplicationWindow):
         self._show_approvals()
         if not self.is_active():
             notice = Gio.Notification.new("The agent needs your approval")
-            notice.set_body(item["session"])
+            info = self.rows[item["session"]].info
+            notice.set_body(info["name"] or info["id"])
             self.get_application().send_notification("approval", notice)
 
     def _show_approvals(self) -> None:

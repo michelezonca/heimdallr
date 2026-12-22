@@ -110,11 +110,17 @@ class Daemon:
     # -- operations: the agent's -------------------------------------------
 
     def _session(self, sid: str) -> Session:
-        try:
+        """Find a session by its id, or by the name the user gave it."""
+        if sid in self.sessions:
             return self.sessions[sid]
-        except KeyError:
-            known = ", ".join(self.sessions) or "none"
-            raise SessionError(f"no session {sid!r}; open sessions: {known}") from None
+        for session in self.sessions.values():
+            if sid and session.name == sid:
+                return session
+        known = ", ".join(self.sessions) or "none"
+        raise SessionError(f"no session {sid!r}; open sessions: {known}")
+
+    def _taken(self, name: str) -> bool:
+        return name in self.sessions or any(s.name == name for s in self.sessions.values())
 
     def op_hosts(self) -> list[str]:
         return ssh_config_hosts()
@@ -126,7 +132,7 @@ class Daemon:
         self, host, user=None, port=None, integrate=True, wait=20, by_user=False
     ) -> dict:
         base = re.sub(r"[^\w.-]", "", host) or "host"
-        sid = next(s for n in itertools.count(1) if (s := f"{base}-{n}") not in self.sessions)
+        sid = next(s for n in itertools.count(1) if not self._taken(s := f"{base}-{n}"))
         session = Session(sid, host, user, port, integrate, self.emit)
         self.sessions[sid] = session
         self.emit({"event": "session", "session": session.info()})
@@ -136,7 +142,7 @@ class Daemon:
     async def op_reconnect(self, session, wait=20, by_user=False) -> dict:
         target = self._session(session)
         if not by_user:
-            self.desk.check_nothing_held(session)
+            self.desk.check_nothing_held(target.id)
         return await self._open(target, "reconnect", target.host, wait, by_user)
 
     async def _open(self, session, action, detail, wait, by_user) -> dict:
@@ -159,8 +165,8 @@ class Daemon:
         target = self._session(session)
         with self.record(target, "run", command) as entry:
             target.check_agent()
-            self.desk.check_nothing_held(session)
-            await self.desk.ask(session, "run", command)
+            self.desk.check_nothing_held(target.id)
+            await self.desk.ask(target.id, "run", command)
             result = await target.run(command, timeout)
             entry["exit_code"] = result["exit_code"]
             if result["running"]:
@@ -173,39 +179,39 @@ class Daemon:
             status = f"[exit code {result['exit_code']}]"
         output = texts.shorten(result["output"].rstrip("\n"), max_chars)
         output = f"{output}\n{status}" if output else status
-        return await self.desk.deliver(session, "run", command, output)
+        return await self.desk.deliver(target.id, "run", command, output)
 
     async def op_send(self, session, text="", keys=(), wait=2, max_chars=30_000) -> dict:
         target = self._session(session)
         detail = " ".join([*([text] if text else []), *(f"<{key}>" for key in keys)])
         with self.record(target, "send", detail):
             target.check_agent()
-            self.desk.check_nothing_held(session)
-            await self.desk.ask(session, "send", detail)
+            self.desk.check_nothing_held(target.id)
+            await self.desk.ask(target.id, "send", detail)
             output = await target.send(text, list(keys), wait)
         output = texts.shorten(output, max_chars)
-        delivered = await self.desk.deliver(session, "send", detail, output)
+        delivered = await self.desk.deliver(target.id, "send", detail, output)
         return delivered | {"state": target.state}
 
     async def op_read(self, session, wait=2, max_chars=30_000) -> dict:
         target = self._session(session)
-        delivered = await self.desk.collect_held(session)
+        delivered = await self.desk.collect_held(target.id)
         if delivered is None:
             output = texts.shorten(await target.read(wait), max_chars)
-            delivered = await self.desk.deliver(session, "read", "", output)
+            delivered = await self.desk.deliver(target.id, "read", "", output)
         return delivered | {"state": target.state}
 
     async def op_screen(self, session) -> dict:
         target = self._session(session)
-        self.desk.check_nothing_held(session)
-        delivered = await self.desk.deliver(session, "screen", "", target.screen())
+        self.desk.check_nothing_held(target.id)
+        delivered = await self.desk.deliver(target.id, "screen", "", target.screen())
         return delivered | {"state": target.state}
 
     async def op_integrate(self, session) -> dict:
         target = self._session(session)
         with self.record(target, "integrate", ""):
             target.check_agent()
-            await self.desk.ask(session, "integrate", "")
+            await self.desk.ask(target.id, "integrate", "")
             await target.integrate()
             return target.info()
 
@@ -215,13 +221,13 @@ class Daemon:
         if target.paused and not by_user:
             raise SessionError("the user has paused the agent on this session")
         if target.state == "closed":
-            del self.sessions[session]
-            self.desk.forget(session)
-            self.emit({"event": "removed", "id": session})
+            del self.sessions[target.id]
+            self.desk.forget(target.id)
+            self.emit({"event": "removed", "id": target.id})
             return {"state": "removed"}
         with self.record(target, "close", "", by_user):
             if not by_user:
-                await self.desk.ask(session, "close", "")
+                await self.desk.ask(target.id, "close", "")
             await target.close()
         return {"state": target.state}
 
@@ -236,6 +242,19 @@ class Daemon:
     def op_pause(self, session, paused) -> None:
         target = self._session(session)
         target.paused = bool(paused)
+        self.emit({"event": "session", "session": target.info()})
+
+    def op_rename(self, session, name) -> None:
+        """An empty name goes back to the id."""
+        target = self._session(session)
+        name = " ".join(name.split())
+        if len(name) > 60 or not name.isprintable():
+            raise SessionError("a name has at most 60 characters, all printable")
+        if name == target.id:
+            name = ""
+        if name and name != target.name and self._taken(name):
+            raise SessionError(f"another session is already called {name!r}")
+        target.name = name
         self.emit({"event": "session", "session": target.info()})
 
     def op_review(self, output, commands) -> None:
