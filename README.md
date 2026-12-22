@@ -18,6 +18,27 @@ window. It is made of standard parts: the system's OpenSSH (hence `~/.ssh/config
 keys, `ssh-agent`, `known_hosts`, `ProxyJump`), the official MCP SDK, GTK 4,
 libadwaita, VTE (GNOME's terminal) and systemd user services.
 
+## The keeper of the gates
+
+In Norse myth, Heimdallr guards Bifröst, the bridge to the realm of the gods: he
+sees who comes, and sounds his horn when it matters. Here the bridge is SSH, and every
+server is a realm behind its own gate. The agent may cross, but you keep the gates:
+
+- **You hold the keys.** Passwords, passphrases and host key confirmations are
+  entered by you, in the window. The agent asks for a gate to be opened; it does not
+  need to know the secret that opens it.
+- **You decide what passes, both ways.** Commands can wait for your approval on their
+  way out, and outputs on their way back.
+- **You see every crossing.** The agent works in the same terminal you are watching,
+  and its actions are listed next to it.
+- **You can bar the way.** Pause the agent on one session, take the keyboard for
+  private input, or close the connection.
+
+A gate stays open between one crossing and the next, so the agent does not have to
+knock every time. What it may do on the other side is still up to the server: it acts with the
+permissions of the account you log in with. See [Approvals](#approvals) and
+[Good to know](#good-to-know) for the details and the limits.
+
 ## Installation
 
 Run the installer from a checkout or an unpacked source distribution. It needs
