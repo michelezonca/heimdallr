@@ -85,3 +85,7 @@ uv pip install --python .venv/bin/python -e '.[test]'
 ```
 
 The tests start a real local SSH server; they do not touch `~/.ssh`.
+
+## License
+
+[MIT](LICENSE)
