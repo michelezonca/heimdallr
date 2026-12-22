@@ -1,9 +1,8 @@
 [Unit]
 Description=Heimdallr SSH session holder
-Documentation=file:@PROJECT@/README.md
 
 [Service]
-ExecStart=@PROJECT@/.venv/bin/heimdallr daemon
+ExecStart="@EXECUTABLE@" -m heimdallr daemon
 Restart=on-failure
 
 [Install]

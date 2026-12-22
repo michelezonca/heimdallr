@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -14,7 +14,7 @@ dependencies = ["mcp>=2.4,<3", "pyte>=0.8.2,<0.9"]
 # The GUI also needs PyGObject, GTK 4, libadwaita and VTE, from the distribution.
 
 [project.optional-dependencies]
-test = ["asyncssh>=2.20", "pytest>=8"]
+test = ["asyncssh==2.25.0", "pytest==9.2.0"]
 
 [project.scripts]
 heimdallr = "heimdallr.__main__:main"
