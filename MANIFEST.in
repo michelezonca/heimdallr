@@ -1,0 +1,3 @@
+include install.sh
+recursive-include data *
+recursive-include tests *.py

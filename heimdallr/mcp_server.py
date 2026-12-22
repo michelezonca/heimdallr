@@ -19,7 +19,8 @@ running, use ssh_send with ssh_read or ssh_screen.
 
 Never ask for or type passwords, passphrases or host key confirmations. When a
 prompt for one appears (ssh login, sudo), ask the user to answer it in the
-Heimdallr window (command: heimdallr), then go on.
+Heimdallr window (command: heimdallr). For sensitive input after login, ask the
+user to enable private input first, then wait for them to resume sharing.
 
 The user may review what you do and what you get to read. If output is awaiting
 approval, collect it with ssh_read. If the user declines a command or withholds an
@@ -58,15 +59,16 @@ def _reviewed(result: dict) -> str:
 def _describe(info: dict) -> str:
     target = f"{info['user']}@{info['host']}" if info["user"] else info["host"]
     paused = ", agent paused by the user" if info["paused"] else ""
+    private = ", private input enabled" if info.get("private") else ""
     name = f' "{info["name"]}"' if info["name"] else ""
-    return f"{info['id']}{name}: {target} [{info['state']}{paused}]"
+    return f"{info['id']}{name}: {target} [{info['state']}{paused}{private}]"
 
 
 def _connected(info: dict) -> str:
     advice = {
         "connecting": "Not authenticated yet. Ask the user to open the Heimdallr window and "
         "answer the prompt there, then check with ssh_sessions.",
-        "closed": "The connection failed or ended.",
+        "closed": "The connection failed or ended. See the Heimdallr window for terminal details.",
         "raw": "Connected without shell integration: use ssh_send and ssh_read, not ssh_run.",
     }.get(info["state"], "")
     return "\n".join(filter(None, [_describe(info), advice, _reviewed(info).strip()]))

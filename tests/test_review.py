@@ -19,7 +19,7 @@ def with_daemon(scenario):
     async def main():
         server = await start_server()
         daemon = Daemon()
-        info = await daemon.op_connect("127.0.0.1", "bash", server.get_port())
+        info = await daemon.op_connect("127.0.0.1", "bash", server.get_port(), by_user=True)
         try:
             await scenario(daemon, info["id"])
         finally:
@@ -111,8 +111,71 @@ def test_commands_wait_for_the_user(tmp_path):
 
 
 def test_settings_are_remembered_and_fail_safe():
-    assert review.Desk(print).settings == {"output": False, "commands": False}
+    assert review.Desk(print).settings == {"output": True, "commands": True}
     review.Desk(lambda event: None).configure(True, False)
     assert review.Desk(print).settings == {"output": True, "commands": False}
     review.settings_path().write_text("{broken")
     assert review.Desk(print).settings == {"output": True, "commands": True}
+
+
+def test_withheld_and_edited_output_cannot_return_in_another_view():
+    async def scenario(daemon, sid):
+        daemon.op_review(True, False)
+        for approve, edited in ((False, None), (True, "edited")):
+            item, _ = await answer(daemon, daemon.op_run(sid, "echo private-marker"), approve, edited)
+            assert "private-marker" in item["text"]
+            item, _ = await answer(daemon, daemon.op_screen(sid), True)
+            assert "private-marker" not in item["text"]
+            assert "private-marker" not in (await daemon.op_read(sid, 0))["output"]
+
+    with_daemon(scenario)
+
+
+def test_private_input_is_excluded_from_all_agent_views():
+    async def scenario(daemon, sid):
+        daemon.op_review(False, False)
+        daemon.op_privacy(sid, True)
+        target = daemon.sessions[sid]
+        observed = asyncio.Event()
+        terminal = bytearray()
+        emit = target._emit
+
+        def watch(event):
+            if event["event"] == "output":
+                terminal.extend(event["data"])
+                if b"private-marker" in terminal:
+                    observed.set()
+            emit(event)
+
+        target._emit = watch
+        target.write(b"printf '%s%s\\n' private- marker\r")
+        await asyncio.wait_for(observed.wait(), 5)
+        for call in (daemon.op_screen(sid), daemon.op_read(sid), daemon.op_send(sid, "x")):
+            with pytest.raises(SessionError, match="private input"):
+                await call
+        await target.settled(5)
+        daemon.op_privacy(sid, False)
+        assert b"private-marker" not in target.backlog()
+        assert "private-marker" not in (await daemon.op_screen(sid))["output"]
+        assert "private-marker" not in (await daemon.op_read(sid, 0))["output"]
+        assert "public" in (await daemon.op_run(sid, "echo public"))["output"]
+
+    with_daemon(scenario)
+
+
+def test_reconnect_respects_pause_before_and_after_approval():
+    async def scenario(daemon, sid):
+        await daemon.op_close(sid, by_user=True)
+        daemon.op_pause(sid, True)
+        with pytest.raises(SessionError, match="paused"):
+            await daemon.op_reconnect(sid)
+        daemon.op_pause(sid, False)
+        task = asyncio.create_task(daemon.op_reconnect(sid))
+        item = await waiting(daemon)
+        daemon.op_pause(sid, True)
+        daemon.op_decide(item["n"], True)
+        with pytest.raises(SessionError, match="paused"):
+            await asyncio.wait_for(task, 5)
+        assert daemon.sessions[sid].state == "closed"
+
+    with_daemon(scenario)

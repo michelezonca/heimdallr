@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 
@@ -48,6 +49,7 @@ def test_a_name_does_not_get_around_approval(daemon, monkeypatch):
     session = daemon.sessions["web-1"]
 
     async def scenario():
+        session.state = "raw"  # the agent never sees what the login prints
         session._output(b"key=123")
         assert (await daemon.op_read("shop"))["review"] == "pending"
         assert [item["session"] for item in daemon.desk.waiting()] == ["web-1"]
@@ -57,5 +59,26 @@ def test_a_name_does_not_get_around_approval(daemon, monkeypatch):
         session.state = "closed"
         assert await daemon.op_close("shop") == {"state": "removed"}
         assert "web-1" not in daemon.sessions and daemon.desk.waiting() == []
+
+    asyncio.run(scenario())
+
+
+def test_rename_is_the_operators_and_names_share_the_request_guard(daemon):
+    async def ask(operator, **request):
+        replies = []
+        writer = type("Writer", (), {"write": lambda self, data: replies.append(json.loads(data))})
+        await daemon._answer(json.dumps(request).encode(), writer(), operator)
+        return replies[0]
+
+    async def scenario():
+        rename = {"op": "rename", "session": "web-1", "name": "shop"}
+        assert "unavailable" in (await ask(False, **rename))["error"]
+        assert "error" not in await ask(True, **rename)
+        with daemon._agent_request("web-1"):
+            for sid in ("web-1", "shop"):
+                reply = await ask(False, op="screen", session=sid)
+                assert "another agent request" in reply["error"]
+        daemon.op_privacy("shop", True)
+        assert "private input" in (await ask(False, op="screen", session="shop"))["error"]
 
     asyncio.run(scenario())

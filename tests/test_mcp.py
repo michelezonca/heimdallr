@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -24,10 +25,23 @@ def test_ssh_config_hosts(tmp_path):
     assert ssh_config_hosts(config) == ["web", "db", "inner"]
 
 
+def test_runtime_rejects_nonprivate_or_linked_directories(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    directory = client.socket_path().parent
+    directory.mkdir(mode=0o755)
+    with pytest.raises(client.DaemonError, match="mode 0700"):
+        client.connect()
+    directory.rmdir()
+    directory.symlink_to(tmp_path)
+    with pytest.raises(client.DaemonError, match="mode 0700"):
+        client.connect()
+
+
 def test_end_to_end(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     daemon = subprocess.Popen([sys.executable, "-m", "heimdallr", "daemon"])
+    subscriber = socket.socket(socket.AF_UNIX)
     try:
         for _ in range(100):
             if client.socket_path().exists():
@@ -35,15 +49,35 @@ def test_end_to_end(tmp_path, monkeypatch):
             time.sleep(0.05)
         assert client.socket_path().parent.stat().st_mode & 0o077 == 0
         asyncio.run(_talk())
+        subscriber.settimeout(5)
+        subscriber.connect(str(client.socket_path(operator=True)))
+        subscriber.sendall(b'{"id": 0, "op": "subscribe"}\n')
+        assert b'"sessions"' in subscriber.recv(65536)
     finally:
         daemon.terminate()
-        assert daemon.wait(10) == 0
+        try:
+            assert daemon.wait(10) == 0
+        finally:
+            subscriber.close()
+    assert not client.socket_path().exists()
+    assert not client.socket_path(operator=True).exists()
 
 
 async def _talk():
     server = await start_server()
-    reader, writer = await asyncio.open_unix_connection(client.socket_path(), limit=2**26)
+    reader, writer = await asyncio.open_unix_connection(client.socket_path(operator=True), limit=2**26)
     writer.write(b'{"id": 0, "op": "subscribe"}\n')
+    assert "result" in json.loads(await asyncio.wait_for(reader.readline(), 5))
+    for op, params in (
+        ("subscribe", {}),
+        ("review", {"output": False, "commands": False}),
+        ("decide", {"n": 1, "approve": True}),
+        ("input", {"session": "s", "data": ""}),
+        ("connect", {"host": "localhost", "by_user": True}),
+    ):
+        with pytest.raises(client.DaemonError, match="unavailable"):
+            await client.call(op, **params)
+    await client.call("review", operator=True, output=False, commands=False)
     params = StdioServerParameters(
         command=sys.executable, args=["-m", "heimdallr", "mcp"], env=dict(os.environ)
     )
@@ -66,11 +100,11 @@ async def _talk():
         assert not error and "typed" in reply
         error, reply = await tool("ssh_run", session="nope", command="x")
         assert error and sid in reply
-        await client.call("pause", session=sid, paused=True)
+        await client.call("pause", operator=True, session=sid, paused=True)
         error, reply = await tool("ssh_run", session=sid, command="echo x")
         assert error and "paused" in reply
         assert (await tool("ssh_close", session=sid))[0]
-        await client.call("pause", session=sid, paused=False)
+        await client.call("pause", operator=True, session=sid, paused=False)
         assert await tool("ssh_close", session=sid) == (False, f"{sid}: closed")
 
     events = []

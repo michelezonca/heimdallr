@@ -69,11 +69,15 @@ class Session:
         self.port = port
         self.state = "connecting"
         self.paused = False
+        self.private = False
+        self.privacy_revision = 0
         self._wants_integration = integrate
         self._emit = emit
         self._cols, self._rows = 120, 32
         self._backlog = bytearray()
+        self._agent_backlog = bytearray()
         self._total = 0  # bytes ever received
+        self._agent_total = 0
         self._agent_seen = 0  # how many of them the agent has read
         self._last_output = 0.0
         self._waiters: list[asyncio.Future] = []
@@ -104,7 +108,11 @@ class Session:
         established = False
         while True:
             self._was_up = False
-            status = await self._run_ssh()
+            try:
+                status = await self._run_ssh()
+            except (OSError, SessionError) as error:
+                self._notice(str(error))
+                status = 255
             if self._was_up:
                 established, attempts = True, 0
             # 255 is ssh's own failure; anything else is the remote shell's status.
@@ -124,8 +132,7 @@ class Session:
         self._marks = shell.MarkParser(self._token)
         self._kind = 0
         self.set_state("connecting")
-        argv = [
-            "ssh", "-tt",
+        options = [
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=4",
             "-o", "ConnectTimeout=20",
@@ -135,11 +142,37 @@ class Session:
             "-o", "PermitLocalCommand=yes",
             "-o", f"LocalCommand={shell.local_command(self._token)}",
         ]  # fmt: skip
+        target = []
         if self.port:
-            argv += ["-p", str(self.port)]
+            target += ["-p", str(self.port)]
         if self.user:
-            argv += ["-l", self.user]
-        argv += ["--", self.host]
+            target += ["-l", self.user]
+        target += ["--", self.host]
+        # Preserve a profile which requires a key to be known in advance.
+        config = await asyncio.create_subprocess_exec(
+            "ssh", "-G", *target, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(config.communicate(), 20)
+        except TimeoutError:
+            raise SessionError("timed out reading the OpenSSH configuration") from None
+        finally:
+            if config.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    config.kill()
+                await config.wait()
+        if config.returncode:
+            raise SessionError("could not read the OpenSSH configuration")
+        known_only = any(
+            line in (b"stricthostkeychecking true", b"stricthostkeychecking yes")
+            for line in stdout.splitlines()
+        )
+        checking = "yes" if known_only else "ask"
+        argv = [
+            "ssh", "-tt", "-o", f"StrictHostKeyChecking={checking}", "-o", "VerifyHostKeyDNS=no",
+            *options, *target,
+        ]
         env = os.environ | {
             "TERM": "xterm-256color",
             "SSH_ASKPASS_REQUIRE": "never",  # questions belong in the terminal
@@ -191,6 +224,8 @@ class Session:
         elif self._supervisor and not self._supervisor.done():
             self._supervisor.cancel()  # it was waiting to retry
             self.set_state("closed")
+        elif self._supervisor is None:
+            self.set_state("closed")
 
     def set_state(self, state: str) -> None:
         if state != self.state:
@@ -207,6 +242,7 @@ class Session:
             "port": self.port,
             "state": self.state,
             "paused": self.paused,
+            "private": self.private,
         }
 
     # -- output ------------------------------------------------------------
@@ -233,16 +269,23 @@ class Session:
             return
         self._last_output = time.monotonic()
         if self._hidden is not None:
-            self._hidden += data
+            if not self.private:
+                self._hidden += data
             return
-        if self._capture is not None:
-            self._capture += data
-            if len(self._capture) > CAPTURE:
-                del self._capture[: CAPTURE // 4]
         self._total += len(data)
-        self._backlog += data
-        if len(self._backlog) > BACKLOG:
-            del self._backlog[: BACKLOG // 4]
+        if not self.private:
+            self._backlog += data
+            if len(self._backlog) > BACKLOG:
+                del self._backlog[: BACKLOG // 4]
+            if self.state != "connecting":
+                self._agent_total += len(data)
+                self._agent_backlog += data
+                if len(self._agent_backlog) > BACKLOG:
+                    del self._agent_backlog[: BACKLOG // 4]
+                if self._capture is not None:
+                    self._capture += data
+                    if len(self._capture) > CAPTURE:
+                        del self._capture[: CAPTURE // 4]
         self._emit({"event": "output", "id": self.id, "data": data})
         self._wake()
 
@@ -289,6 +332,25 @@ class Session:
 
     def backlog(self) -> bytes:
         return bytes(self._backlog)
+
+    def discard_agent_output(self) -> None:
+        self._agent_backlog.clear()
+        self._agent_seen = self._agent_total
+        if self._capture is not None:
+            self._capture.clear()
+
+    def set_private(self, enabled: bool) -> None:
+        if enabled == self.private:
+            return
+        self.private = enabled
+        if enabled:
+            self.privacy_revision += 1
+            self.discard_agent_output()
+            self._backlog.clear()
+            if self._hidden is not None:
+                self._hidden.clear()
+        self._emit({"event": "session", "session": self.info()})
+        self._wake()
 
     # -- input -------------------------------------------------------------
 
@@ -343,6 +405,7 @@ class Session:
         """Do it again, in a shell started inside the session (sudo -i, docker)."""
         self.check_agent()
         async with self._agent_lock:
+            self.check_agent()
             self.set_state("starting")
             self._installer = asyncio.create_task(self._integrate())
             await self._installer
@@ -381,11 +444,21 @@ class Session:
 
     # -- the agent's side --------------------------------------------------
 
-    def check_agent(self) -> None:
+    def check_unpaused(self, privacy_revision: int | None = None) -> None:
+        self.check_public()
+        if privacy_revision is not None and privacy_revision != self.privacy_revision:
+            raise SessionError("private input interrupted this request; ask again")
         if self.paused:
             raise SessionError(
                 "the user has paused the agent on this session; wait for them to resume it"
             )
+
+    def check_public(self) -> None:
+        if self.private:
+            raise SessionError("the operator has enabled private input on this session")
+
+    def check_agent(self) -> None:
+        self.check_unpaused()
         if self.state == "connecting":
             raise SessionError(
                 "ssh is still authenticating. Passwords and host key questions are "
@@ -421,14 +494,14 @@ class Session:
             try:
                 raw, status = await asyncio.wait_for(result, timeout)
             except TimeoutError:
-                self._agent_seen = self._total
+                self._agent_seen = self._agent_total
                 partial = bytes(self._capture or b"")
                 return {"output": text.clean(partial), "exit_code": None, "running": True}
             if status is None:
                 note = "\n[the connection or the shell ended before the command did]"
                 return {"output": text.clean(raw) + note, "exit_code": None, "running": False}
             await self._quiet(0.05, 0.5)  # let the prompt be drawn
-            self._agent_seen = self._total
+            self._agent_seen = self._agent_total
             return {"output": text.clean(raw), "exit_code": status, "running": False}
 
     async def send(self, content: str, keys: list[str], wait: float) -> str:
@@ -444,11 +517,11 @@ class Session:
 
     async def read(self, wait: float) -> str:
         """What was printed since the agent last looked."""
-        await self._wait(lambda: self._total > self._agent_seen, wait)
+        await self._wait(lambda: self.private or self._agent_total > self._agent_seen, wait)
         await self._quiet(0.3, wait)
-        fresh = min(self._total - self._agent_seen, len(self._backlog))
-        self._agent_seen = self._total
-        return text.clean(bytes(self._backlog[len(self._backlog) - fresh :]))
+        fresh = min(self._agent_total - self._agent_seen, len(self._agent_backlog))
+        self._agent_seen = self._agent_total
+        return text.clean(bytes(self._agent_backlog[len(self._agent_backlog) - fresh :]))
 
     def screen(self) -> str:
-        return text.render(bytes(self._backlog[-SCREEN_TAIL:]), self._cols, self._rows)
+        return text.render(bytes(self._agent_backlog[-SCREEN_TAIL:]), self._cols, self._rows)

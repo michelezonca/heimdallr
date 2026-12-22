@@ -8,9 +8,9 @@ can watch (and use) the same terminal live. For Linux, native on Wayland.
 ![The Heimdallr window](data/screenshot.png)
 
 ```
-agent ──MCP (stdio)── heimdallr mcp ──┐
-                                      ├─ Unix socket ─ heimdallr daemon ── ssh ── server
-user ──────────────── heimdallr gui ──┘
+agent ──MCP (stdio)── heimdallr mcp ── agent socket ────┐
+                                                       ├─ heimdallr daemon ── ssh ── server
+user ──────────────── heimdallr gui ── operator socket ─┘
 ```
 
 The daemon owns the connections: they stay open when you close the agent or the
@@ -20,12 +20,21 @@ libadwaita, VTE (GNOME's terminal) and systemd user services.
 
 ## Installation
 
+Run the installer from a checkout or an unpacked source distribution. It needs
+Python 3.11+, OpenSSH, PyGObject, GTK 4.12+, libadwaita 1.5+ and VTE for GTK 4.
+Keep the source directory in place after installation. On a Debian or Ubuntu
+release with those library versions:
+
 ```sh
-sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91
+sudo apt install python3-venv openssh-client python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91
 ./install.sh
-claude mcp add --scope user heimdallr -- "$PWD/.venv/bin/heimdallr" mcp
+claude mcp add --scope user heimdallr -- "$HOME/.local/bin/heimdallr" mcp
 heimdallr
 ```
+
+When upgrading an installation with a running systemd daemon, restart it with
+`systemctl --user restart heimdallr.service` before reopening the GUI or MCP
+client. Restarting the daemon ends its SSH sessions.
 
 For other MCP clients: command `heimdallr`, argument `mcp`, stdio transport. If the
 agent runs on another PC: command `ssh`, arguments `this-pc /path/to/.venv/bin/heimdallr mcp`.
@@ -47,33 +56,43 @@ agent runs on another PC: command `ssh`, arguments `this-pc /path/to/.venv/bin/h
 - The terminal is real: you can type in it at any time.
 - **You enter passwords, passphrases and host key confirmations here.** The agent
   cannot type during login.
+- Use **Start private input** before entering sensitive text after login. The
+  terminal stays visible in the window, while the agent is blocked and its
+  previous output view is cleared. End private input after the program has
+  finished displaying sensitive text. Remote programs can print the same text
+  again after sharing resumes.
 - The pause button blocks the agent's actions on that session. A command that has
   already started goes on: stop it with Ctrl+C.
-- On the right is the list of the agent's commands, with time and outcome.
+- On the right is a history of agent actions with time and outcome. Full command
+  text is shown when a command approval is pending.
 - To rename a session, use the pencil button or double-click it in the list. The agent
   sees the name and can use it in place of the session id, which stays the same.
 - Copy and paste: Ctrl+Shift+C and Ctrl+Shift+V.
 
 ### Approvals
 
-The shield button has two switches. They apply to all sessions and are remembered.
+The shield button has two switches. They apply to all sessions, start enabled on
+new installations, and remember your choices.
 
 - **Approve outputs**: text from the remote machine waits for you before the agent can
   read it. You can share it, edit it first (the agent is told it was edited), or
-  withhold it. Exit codes are part of the output.
+  withhold it. Editing or withholding clears the original output from the
+  agent's terminal view. Exit codes are part of the output.
 - **Approve commands**: whatever the agent wants to do on a session waits for your yes.
   A request left alone for 10 minutes, or whose agent stopped waiting, is dropped.
 
-Without approval the agent still sees session names, their state and the host names in
+While approvals are pending the agent still sees session names, their state and the host names in
 your ssh config. Some MCP clients stop waiting after about a minute: an output stays
 available for the agent to collect, a command has to be asked again.
 
 ## Good to know
 
-- The agent acts with your SSH permissions, and commands are not filtered. To limit
-  it, turn on command approval, or use a remote user with few permissions and your MCP client's confirmations.
-- Unless you turn on output approval, the agent can read everything that appears in
-  the terminal.
+- The agent acts with your SSH permissions. The socket roles constrain MCP
+  requests. A program with arbitrary local execution under the daemon's Linux
+  account can access both sockets. Use OS isolation when local agent code is untrusted.
+- Heimdallr requires confirmation for an unknown destination host key and refuses
+  changed keys. It honors `StrictHostKeyChecking yes` for pre-pinned keys.
+  Configure host-key checking separately for each proxy or jump host.
 - A dropped connection is retried up to 8 times. The remote shell starts afresh:
   directory, variables and running commands are lost. For long jobs, use `tmux` on
   the server.
