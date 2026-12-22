@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "heimdallr"
+version = "0.1.0"
+description = "MCP server for persistent SSH sessions, with a live terminal view of what the agent does"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["mcp>=2.4,<3", "pyte>=0.8.2,<0.9"]
+# The GUI also needs PyGObject, GTK 4, libadwaita and VTE, from the distribution.
+
+[project.optional-dependencies]
+test = ["asyncssh>=2.20", "pytest>=8"]
+
+[project.scripts]
+heimdallr = "heimdallr.__main__:main"
+
+[tool.setuptools]
+packages = ["heimdallr"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

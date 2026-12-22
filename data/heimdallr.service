@@ -1,0 +1,10 @@
+[Unit]
+Description=Heimdallr SSH session holder
+Documentation=file:@PROJECT@/README.md
+
+[Service]
+ExecStart=@PROJECT@/.venv/bin/heimdallr daemon
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
