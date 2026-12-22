@@ -88,6 +88,12 @@ agent runs on another PC: command `ssh`, arguments `this-pc /path/to/.venv/bin/h
   text is shown when a command approval is pending.
 - To rename a session, use the pencil button or double-click it in the list. The agent
   sees the name and can use it in place of the session id, which stays the same.
+- Drag the edges of the side panels to resize them. The button with the two arrows in the
+  sessions header swaps their sides. Both choices are remembered.
+- The minimize button hides the window in the tray. Click the icon and choose **Show
+  Heimdallr**, or start Heimdallr again, to bring it back. On GNOME the tray needs the
+  AppIndicator extension, which Ubuntu includes; without a tray the window is minimized
+  as usual. Closing the window removes the icon; the SSH sessions stay open.
 - Copy and paste: Ctrl+Shift+C and Ctrl+Shift+V.
 
 ### Approvals

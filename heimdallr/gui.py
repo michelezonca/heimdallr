@@ -22,6 +22,7 @@ except (ImportError, ValueError) as error:
     )
 
 from . import client
+from .tray import Tray
 
 APP_ID = "io.github.michelezonca.Heimdallr"
 
@@ -62,6 +63,19 @@ QUERIES = re.compile(
     rb"\x1b\[[>=?]?[0-9;]*[cn]|\x1b\[[>?][0-9;]*[qu]|\x1b\[\??[0-9;]*\$p"
     rb"|\x1b\][0-9;]*;\?(?:\x07|\x1b\\)|\x1bP[+$]q.*?\x1b\\|\x1b\[1[0-9]t|\x1bZ"
 )
+
+
+# Where the side panels are, and how wide.
+LAYOUT = Path(GLib.get_user_config_dir()) / "heimdallr" / "window.json"
+
+
+def _load_layout() -> dict:
+    layout = {"sessions": 240, "activity": 300, "swapped": False}
+    try:
+        saved = json.loads(LAYOUT.read_text())
+        return {key: type(value)(saved.get(key, value)) for key, value in layout.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return layout
 
 
 def _color(value: str) -> Gdk.RGBA:
@@ -292,6 +306,7 @@ class Window(Adw.ApplicationWindow):
         self.approvals: dict[int, dict] = {}
         self.review = {"output": False, "commands": False}
         self._build()
+        self._place_panels(_load_layout())
         self._open_link()
 
     # -- layout ------------------------------------------------------------
@@ -304,8 +319,14 @@ class Window(Adw.ApplicationWindow):
         self.list.connect("row-activated", lambda _list, _row: self._ask_name())
         self.list.connect("row-selected", lambda _list, _row: self._show_selected())
         sidebar = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=self.list, vexpand=True))
-        sidebar_bar = Adw.HeaderBar()
+        swap = Gtk.Button(
+            icon_name="object-flip-horizontal-symbolic", tooltip_text="Swap side panels"
+        )
+        swap.connect("clicked", lambda _: self._swap_panels())
+        heading = Adw.WindowTitle(title="Sessions")
+        sidebar_bar = self.sidebar_bar = Adw.HeaderBar(title_widget=heading)
         sidebar_bar.pack_start(add)
+        sidebar_bar.pack_start(swap)
         sidebar_bar.pack_end(self._review_button())
         sidebar.add_top_bar(sidebar_bar)
 
@@ -323,7 +344,7 @@ class Window(Adw.ApplicationWindow):
             icon_name="view-list-symbolic", active=True, tooltip_text="Agent activity"
         )
         self.heading = Adw.WindowTitle(title="Heimdallr")
-        bar = Adw.HeaderBar(title_widget=self.heading)
+        bar = self.bar = Adw.HeaderBar(title_widget=self.heading)
         bar.pack_start(self.pause)
         bar.pack_start(self.private)
         bar.pack_start(self.rename)
@@ -355,27 +376,77 @@ class Window(Adw.ApplicationWindow):
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         main.append(self.stack)
         main.append(self.card)
-        split = Adw.OverlaySplitView(
-            sidebar=log_view, content=main, sidebar_position=Gtk.PackType.END,
-            min_sidebar_width=260, max_sidebar_width=340, vexpand=True,
-        )  # fmt: skip
-        split.bind_property(
-            "show-sidebar", self.show_log, "active",
+        log_view.add_css_class("sidebar-pane")
+        log_view.set_size_request(200, -1)
+        self.activity_split = self._split(log_view, main)
+        log_view.bind_property(
+            "visible", self.show_log, "active",
             GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE,
         )  # fmt: skip
 
-        content = Adw.ToolbarView(content=split)
+        content = Adw.ToolbarView(content=self.activity_split)
         content.add_top_bar(bar)
         content.add_top_bar(self.banner)
-        self.set_content(
-            Adw.NavigationSplitView(
-                sidebar=Adw.NavigationPage(child=sidebar, title="Sessions"),
-                content=Adw.NavigationPage(child=content, title="Terminal"),
-                min_sidebar_width=200,
-                max_sidebar_width=260,
-            )  # fmt: skip
-        )
+        sidebar.add_css_class("sidebar-pane")
+        sidebar.set_size_request(200, -1)
+        self.sessions_split = self._split(sidebar, content)
+        self.set_content(self.sessions_split)
         self._show_selected()
+
+    @staticmethod
+    def _split(panel: Gtk.Widget, main: Gtk.Widget) -> Gtk.Paned:
+        # The panel is always the start child, so the position is its width.
+        return Gtk.Paned(
+            start_child=panel, end_child=main, vexpand=True,
+            resize_start_child=False, shrink_start_child=False, shrink_end_child=False,
+        )  # fmt: skip
+
+    def _place_panels(self, layout: dict) -> None:
+        self.sessions_split.set_position(layout["sessions"])
+        self.activity_split.set_position(layout["activity"])
+        self._set_swapped(layout["swapped"])
+
+    def _set_swapped(self, swapped: bool) -> None:
+        """Sessions on the left and activity on the right, or the other way round."""
+        self.swapped = swapped
+        # A right-to-left Paned has its start child on the right. Its children keep
+        # their own direction, and the terminals stay where they are in the tree.
+        left, right = Gtk.TextDirection.LTR, Gtk.TextDirection.RTL
+        self.sessions_split.set_direction(right if swapped else left)
+        self.activity_split.set_direction(left if swapped else right)
+        # Window buttons belong to the outer corners only.
+        self.sidebar_bar.set_show_start_title_buttons(not swapped)
+        self.sidebar_bar.set_show_end_title_buttons(swapped)
+        self.sidebar_bar.set_show_title(not swapped)  # no room next to the window buttons
+        self.bar.set_show_start_title_buttons(swapped)
+        self.bar.set_show_end_title_buttons(not swapped)
+
+    def _swap_panels(self) -> None:
+        self._set_swapped(not self.swapped)
+        self.save_layout()
+
+    def save_layout(self) -> None:
+        layout = {
+            "sessions": self.sessions_split.get_position(),
+            "activity": self.activity_split.get_position(),
+            "swapped": self.swapped,
+        }
+        try:
+            LAYOUT.parent.mkdir(parents=True, exist_ok=True)
+            LAYOUT.write_text(json.dumps(layout))
+        except OSError as error:
+            print(f"heimdallr: cannot save the window layout: {error}", file=sys.stderr)
+
+    def do_close_request(self) -> bool:
+        self.save_layout()
+        return Adw.ApplicationWindow.do_close_request(self)
+
+    def minimize_to_tray(self) -> None:
+        tray = self.get_application().tray
+        if tray and tray.available:
+            self.set_visible(False)
+        else:
+            self.minimize()
 
     def _review_button(self) -> Gtk.MenuButton:
         self.switches = {
@@ -640,16 +711,30 @@ class Window(Adw.ApplicationWindow):
             self.log.remove(self.activity.pop(oldest))
 
 
+# The minimize button of the title bar activates this action: take it over.
+Window.install_action("window.minimize", None, lambda window, *_: window.minimize_to_tray())
+
+
 class App(Adw.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID)
+        self.window: Window | None = None
+        self.tray: Tray | None = None
 
     def do_activate(self) -> None:
-        # Find the icon even when only the source tree is there.
-        icons = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
-        icons.add_search_path(str(Path(__file__).parent.parent / "data"))
-        window = self.get_active_window() or Window(self)
-        window.present()
+        if self.window is None:
+            # Find the icon even when only the source tree is there.
+            data = str(Path(__file__).parent.parent / "data")
+            Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(data)
+            self.window = Window(self)
+            if bus := self.get_dbus_connection():
+                entries = [("Show Heimdallr", self.activate), ("Quit", self._quit)]
+                self.tray = Tray(bus, APP_ID, "Heimdallr", data, entries)
+        self.window.present()
+
+    def _quit(self) -> None:
+        self.window.save_layout()
+        self.quit()
 
 
 def run() -> None:
