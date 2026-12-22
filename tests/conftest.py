@@ -17,6 +17,7 @@ SHELLS = {
     "dash": ["dash", "-i"],
     "busybox": ["busybox", "sh", "-i"],
 }
+HOST_KEY = asyncssh.generate_private_key("ssh-ed25519")
 
 
 class Server(asyncssh.SSHServer):
@@ -96,7 +97,7 @@ async def start_server():
     Server.connections = []
     return await asyncssh.listen(
         "127.0.0.1", 0, server_factory=Server, process_factory=_shell, encoding=None,
-        server_host_keys=[asyncssh.generate_private_key("ssh-ed25519")],
+        server_host_keys=[HOST_KEY],
     )  # fmt: skip
 
 
@@ -104,8 +105,11 @@ async def start_server():
 def ssh_wrapper(tmp_path, monkeypatch):
     """Put an `ssh` in PATH that ignores the user's own configuration."""
     config = tmp_path / "ssh_config"
+    known_hosts = tmp_path / "known"
+    known_hosts.write_bytes(b"heimdallr-fixture " + HOST_KEY.export_public_key())
     config.write_text(
-        f"Host *\n  StrictHostKeyChecking no\n  UserKnownHostsFile {tmp_path}/known\n"
+        f"Host *\n  StrictHostKeyChecking yes\n  UserKnownHostsFile {known_hosts}\n"
+        "  GlobalKnownHostsFile none\n  HostKeyAlias heimdallr-fixture\n"
         "  IdentityAgent none\n  IdentityFile none\n"
     )
     wrapper = tmp_path / "bin" / "ssh"
@@ -113,3 +117,4 @@ def ssh_wrapper(tmp_path, monkeypatch):
     wrapper.write_text(f'#!/bin/sh\nexec /usr/bin/ssh -F {config} "$@"\n')
     wrapper.chmod(0o755)
     monkeypatch.setenv("PATH", f"{wrapper.parent}:{os.environ['PATH']}")
+    return config, known_hosts

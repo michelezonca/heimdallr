@@ -2,6 +2,7 @@ import asyncio
 import shutil
 import time
 
+import asyncssh
 import pytest
 from conftest import SHELLS, Server, start_server
 
@@ -124,6 +125,38 @@ def test_password_is_the_users_business():
         assert b"secret" not in output
 
     with_session("password", scenario, settle=2)
+
+
+def test_unknown_key_prompts_even_under_permissive_profile(ssh_wrapper):
+    config, known_hosts = ssh_wrapper
+    config.write_text(config.read_text().replace("Checking yes", "Checking no"))
+    known_hosts.write_text("")
+
+    async def scenario(session, output):
+        assert session.state == "connecting"
+        assert b"Are you sure you want to continue connecting" in output
+        assert "continue connecting" not in await session.read(0)
+        with pytest.raises(SessionError, match="authenticating"):
+            await session.send("yes", ["enter"], 0)
+        session.write(b"yes\r")
+        await session.settled(10)
+        assert session.state == "idle"
+
+    with_session("bash", scenario, settle=2)
+
+
+@pytest.mark.parametrize("checking, changed", [("yes", False), ("no", True)])
+def test_host_key_policy_refuses_connection(ssh_wrapper, checking, changed):
+    config, known_hosts = ssh_wrapper
+    config.write_text(config.read_text().replace("Checking yes", f"Checking {checking}"))
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known_hosts.write_bytes(b"heimdallr-fixture " + key.export_public_key() if changed else b"")
+
+    async def scenario(session, output):
+        assert session.state == "closed"
+        assert b"Host key verification failed" in output
+
+    with_session("bash", scenario)
 
 
 def test_resize():

@@ -30,9 +30,7 @@ def settings_path() -> Path:
 def _load() -> dict[str, bool]:
     try:
         saved = json.loads(settings_path().read_text())
-        return {"output": bool(saved["output"]), "commands": bool(saved["commands"])}
-    except FileNotFoundError:
-        return {"output": False, "commands": False}
+        return {key: saved[key] is not False for key in ("output", "commands")}
     except (OSError, ValueError, KeyError, TypeError):
         return {"output": True, "commands": True}  # unreadable: err on the safe side
 
@@ -144,13 +142,16 @@ class Desk:
     def waiting(self) -> list[dict]:
         return [item.public() for item in self._items.values() if not item.decision.done()]
 
-    def decide(self, n: int, approve: bool, text: str | None) -> None:
+    def decide(self, n: int, approve: bool, text: str | None) -> str | None:
         item = self._items.get(n)
         if item is None or item.decision.done():
             raise SessionError("this request is no longer waiting")
         allowed = item.text if text is None or item.kind == "command" else text
         item.decision.set_result(allowed if approve else None)
         self._emit({"event": "decided", "n": n})
+        if item.kind == "output" and (not approve or allowed != item.text):
+            return item.session
+        return None
 
     def forget(self, session: str) -> None:
         for item in [i for i in self._items.values() if i.session == session]:

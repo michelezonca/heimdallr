@@ -82,7 +82,7 @@ class Link(threading.Thread):
     def run(self) -> None:
         reason = "the daemon stopped"
         try:
-            self._sock = client.connect()
+            self._sock = client.connect(operator=True)
             self.send("subscribe", id=0)
             with self._sock.makefile("rb") as lines:
                 for line in lines:
@@ -307,8 +307,10 @@ class Window(Adw.ApplicationWindow):
 
         self.pause = Gtk.ToggleButton(icon_name="media-playback-pause-symbolic")
         self.pause.connect("toggled", self._pause_toggled)
+        self.private = Gtk.ToggleButton(icon_name="changes-prevent-symbolic")
+        self.private.connect("toggled", self._privacy_toggled)
         self.reopen = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Reconnect")
-        self.reopen.connect("clicked", lambda _: self._send("reconnect", wait=0, by_user=True))
+        self.reopen.connect("clicked", lambda _: self._send("reconnect", wait=0))
         self.end = Gtk.Button()
         self.end.connect("clicked", lambda _: self._close_clicked())
         self.show_log = Gtk.ToggleButton(
@@ -317,6 +319,7 @@ class Window(Adw.ApplicationWindow):
         self.heading = Adw.WindowTitle(title="Heimdallr")
         bar = Adw.HeaderBar(title_widget=self.heading)
         bar.pack_start(self.pause)
+        bar.pack_start(self.private)
         bar.pack_end(self.show_log)
         bar.pack_end(self.end)
         bar.pack_end(self.reopen)
@@ -480,7 +483,7 @@ class Window(Adw.ApplicationWindow):
 
     def _show_controls(self) -> None:
         sid = self._selected()
-        for button in (self.pause, self.reopen, self.end):
+        for button in (self.pause, self.private, self.reopen, self.end):
             button.set_visible(sid is not None)
         if sid is None:
             self.heading.set_title("Heimdallr")
@@ -493,6 +496,10 @@ class Window(Adw.ApplicationWindow):
         self.reopen.set_visible(closed)
         self.pause.set_active(info["paused"])
         self.pause.set_tooltip_text("Resume the agent" if info["paused"] else "Pause the agent")
+        self.private.set_active(info["private"])
+        self.private.set_tooltip_text(
+            "End private input" if info["private"] else "Start private input"
+        )
         self.end.set_label("Remove" if closed else "Disconnect")
 
     def _pause_toggled(self, button: Gtk.ToggleButton) -> None:
@@ -500,12 +507,17 @@ class Window(Adw.ApplicationWindow):
         if sid and button.get_active() != self.rows[sid].info["paused"]:
             self._send("pause", paused=button.get_active())
 
+    def _privacy_toggled(self, button: Gtk.ToggleButton) -> None:
+        sid = self._selected()
+        if sid and button.get_active() != self.rows[sid].info["private"]:
+            self._send("privacy", enabled=button.get_active())
+
     def _close_clicked(self) -> None:
         sid = self._selected()
         if sid is None:
             return
         if self.rows[sid].info["state"] != "busy":
-            self._send("close", by_user=True)
+            self._send("close")
             return
         alert = Adw.AlertDialog(
             heading="Close the connection?", body="A command is running and will be interrupted."
@@ -514,7 +526,7 @@ class Window(Adw.ApplicationWindow):
         alert.add_response("yes", "Close")
         alert.set_response_appearance("yes", Adw.ResponseAppearance.DESTRUCTIVE)
         alert.connect(
-            "response::yes", lambda *_: self.link.send("close", session=sid, by_user=True)
+            "response::yes", lambda *_: self.link.send("close", session=sid)
         )
         alert.present(self)
 
@@ -534,7 +546,7 @@ class Window(Adw.ApplicationWindow):
             if match:
                 self.link.send(
                     "connect", host=match[2].strip("[]"), user=match[1],
-                    port=int(match[3]) if match[3] else None, wait=0, by_user=True,
+                    port=int(match[3]) if match[3] else None, wait=0,
                 )  # fmt: skip
 
         alert.connect("response::open", opened)
