@@ -1,3 +1,5 @@
+<img src="data/io.github.michelezonca.Heimdallr.svg" alt="" width="128" align="right">
+
 # Heimdallr
 
 An MCP server that keeps SSH sessions open for an agent, with a window where you

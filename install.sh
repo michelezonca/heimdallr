@@ -2,7 +2,7 @@
 # Installs Heimdallr for the current user, running from this folder. No root needed.
 set -eu
 project=$(cd "$(dirname "$0")" && pwd)
-app=io.github.heimdallr.Heimdallr
+app=io.github.michelezonca.Heimdallr
 data=${XDG_DATA_HOME:-$HOME/.local/share}
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 python=/usr/bin/python3 # the system's, because PyGObject belongs to it
@@ -25,9 +25,13 @@ else
     "$project/.venv/bin/pip" install --quiet --editable "$project"
 fi
 
-mkdir -p "$HOME/.local/bin" "$data/applications" "$config/systemd/user"
+icons=$data/icons/hicolor/scalable/apps
+mkdir -p "$HOME/.local/bin" "$data/applications" "$icons" "$config/systemd/user"
+rm -f "$data/applications/io.github.heimdallr.Heimdallr.desktop" # the former name
 ln -sf "$project/.venv/bin/heimdallr" "$HOME/.local/bin/heimdallr"
 sed "s|@PROJECT@|$project|" "$project/data/$app.desktop" >"$data/applications/$app.desktop"
+cp "$project/data/$app.svg" "$icons/$app.svg"
+touch "$data/icons/hicolor" # tells GTK to look again
 sed "s|@PROJECT@|$project|" "$project/data/heimdallr.service" >"$config/systemd/user/heimdallr.service"
 systemctl --user daemon-reload || true
 

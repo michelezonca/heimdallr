@@ -6,6 +6,7 @@ import re
 import sys
 import threading
 import time
+from pathlib import Path
 
 try:
     import gi
@@ -22,7 +23,7 @@ except (ImportError, ValueError) as error:
 
 from . import client
 
-APP_ID = "io.github.heimdallr.Heimdallr"
+APP_ID = "io.github.michelezonca.Heimdallr"
 
 STATES = {
     "connecting": ("Waiting for login", "warning"),
@@ -323,10 +324,10 @@ class Window(Adw.ApplicationWindow):
 
         self.banner = Adw.Banner(title="")
         self.banner.connect("button-clicked", lambda _: self._open_link())
-        self.stack = Gtk.Stack()
+        self.stack = Gtk.Stack(vexpand=True)
         self.stack.add_named(
             Adw.StatusPage(
-                icon_name="utilities-terminal-symbolic", title="No sessions",
+                icon_name=APP_ID, title="No sessions",
                 description="Sessions opened by the agent appear here.",
             ),
             "empty",
@@ -603,6 +604,9 @@ class App(Adw.Application):
         super().__init__(application_id=APP_ID)
 
     def do_activate(self) -> None:
+        # Find the icon even when only the source tree is there.
+        icons = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        icons.add_search_path(str(Path(__file__).parent.parent / "data"))
         window = self.get_active_window() or Window(self)
         window.present()
 

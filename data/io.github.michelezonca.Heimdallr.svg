@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Heimdallr</title>
+  <desc>A watching eye in a terminal; its iris is the rainbow bridge that Heimdallr guards.</desc>
+  <defs>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a3560"/>
+      <stop offset="1" stop-color="#1b1930"/>
+    </linearGradient>
+    <clipPath id="eye">
+      <path d="M18 62 Q64 14 110 62 Q64 110 18 62 Z"/>
+    </clipPath>
+  </defs>
+  <rect x="8" y="12" width="112" height="108" rx="22" fill="#100e1f"/>
+  <rect x="8" y="8" width="112" height="108" rx="22" fill="url(#screen)"/>
+  <path d="M18 62 Q64 14 110 62 Q64 110 18 62 Z" fill="#fdf6e3"/>
+  <g clip-path="url(#eye)">
+    <circle cx="64" cy="62" r="27" fill="#e5484d"/>
+    <circle cx="64" cy="62" r="23.5" fill="#f5a524"/>
+    <circle cx="64" cy="62" r="20" fill="#46c37b"/>
+    <circle cx="64" cy="62" r="16.5" fill="#3b9eff"/>
+  </g>
+  <circle cx="64" cy="62" r="13" fill="#100e1f"/>
+  <path d="M60 56 L66 62 L60 68" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 62 Q64 14 110 62 Q64 110 18 62 Z" fill="none" stroke="#f2c14e" stroke-width="5" stroke-linejoin="round"/>
+</svg>
